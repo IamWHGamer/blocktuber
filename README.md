@@ -11,7 +11,7 @@ VTuber com modelos do Blockbench (.bbmodel).
 
 ## Baixar
 
-Na aba **Releases**: `BlockTuber2.exe` (Windows) ou `BlockTuber2-x86_64.AppImage` (Linux, glibc 2.39+, sem Spout).
+Na aba **Releases**: `BlockTuber.exe` (Windows) ou `BlockTuber-x86_64.AppImage` (Linux, glibc 2.39+, sem Spout).
 
 ## Compilar
 
