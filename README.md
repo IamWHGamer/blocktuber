@@ -18,8 +18,3 @@ Na aba **Releases**: `BlockTuber.exe` (Windows) ou `BlockTuber-x86_64.AppImage` 
     cargo build --release                                    # Linux (sem Spout)
     cargo build --release --target x86_64-pc-windows-gnu     # Windows
 
-## Testes da sala
-
-Precisam de um broker MQTT em ws://127.0.0.1:9001 e das variáveis MODELO_A e MODELO_B:
-
-    cargo test --release sala_entre_dois -- --ignored
