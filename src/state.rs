@@ -103,6 +103,26 @@ impl State {
         }
     }
 
+    /// Botão "Centralizar": avatar no meio e de frente; com a câmera ligada, a pose de agora vira o zero.
+    pub fn recenter(&mut self) {
+        if self.room.active() {
+            let me = self.room.me.clone();
+            if let Some(mut l) = self.room.members.get(&me).map(|m| m.layout) {
+                (l.x, l.y, l.angle) = (0.0, 0.0, 0.0);
+                self.room.edit(&me, l);
+            }
+        } else if let Some(cfg) = self.model_cfg() {
+            (cfg.view.x, cfg.view.y, cfg.view.angle) = (0.0, 0.0, 0.0);
+            self.changed();
+        }
+        if self.camera.is_some() {
+            self.mapper.calibrate();
+            self.say("Olhe pra frente, parado…", 2.0);
+        } else {
+            self.say("Centralizado", 1.5);
+        }
+    }
+
     pub fn model_cfg(&mut self) -> Option<&mut ModelCfg> {
         let name = &self.current.as_ref()?.name;
         Some(self.cfg.models.entry(name.clone()).or_default())

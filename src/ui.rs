@@ -303,6 +303,10 @@ impl App {
         if ui.put(menu, egui::Button::new("☰").fill(FIELD.gamma_multiply(0.6))).on_hover_text("Esconder o painel (Tab)").clicked() {
             self.clean = !self.clean;
         }
+        let centre = Rect::from_min_size(Pos2::new(menu.left() - 108.0, menu.top()), Vec2::new(100.0, 36.0));
+        if ui.put(centre, egui::Button::new("Centralizar").fill(FIELD.gamma_multiply(0.6))).on_hover_text("Olhe pra frente e clique: centraliza o avatar, zera a rotação e alinha cabeça e olhos").clicked() {
+            st.recenter();
+        }
         if let Some((text, until)) = &st.msg {
             if *until > Instant::now() {
                 let galley = ui.painter().layout(text.clone(), FontId::proportional(13.5), TEXT, rect.width() * 0.7);
@@ -774,6 +778,7 @@ impl App {
                 }
                 dirty = true;
             }
+            dirty |= slider(ui, "Foco no olhar para a frente", &mut o.eye_focus, 0.0..=1.0, 0.05, pct);
             let mut eyes = false;
             eyes |= slider(ui, "Quanto a íris anda", &mut o.eye_gain, 0.2..=2.0, 0.05, pct);
             eyes |= slider(ui, "Zona parada no centro", &mut o.eye_dead, 0.0..=0.7, 0.01, pct);
@@ -801,6 +806,7 @@ impl App {
             dirty |= slider(ui, "Movimento da cabeça", &mut o.head_gain, 0.0..=2.5, 0.05, pct);
             dirty |= slider(ui, "Corpo acompanha", &mut o.body_follow, 0.0..=1.0, 0.05, pct);
             dirty |= slider(ui, "Boca", &mut o.mouth_gain, 0.3..=2.5, 0.05, pct);
+            dirty |= slider(ui, "Boca: abrir só a partir de", &mut o.mouth_gate, 0.02..=0.4, 0.01, pct);
             dirty |= slider(ui, "Boca para os lados", &mut o.mouth_move, 0.0..=2.0, 0.05, pct);
             dirty |= toggle(ui, "Inverter a boca (esquerda ↔ direita)", &mut o.invert_mouth_x);
             dirty |= slider(ui, "Piscada", &mut o.blink_gain, 0.5..=2.0, 0.05, pct);

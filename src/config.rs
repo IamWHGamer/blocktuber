@@ -17,6 +17,8 @@ pub struct Opts {
     pub eye_smooth: f32,
     pub head_comp: f32,
     pub eye_lock: bool,
+    /// 0 = o olho acompanha tudo; 1 = quase sempre olhando para a frente
+    pub eye_focus: f32,
     #[serde(rename = "invertEyeX")]
     pub invert_eye_x: bool,
     #[serde(rename = "invertEyeY")]
@@ -27,6 +29,8 @@ pub struct Opts {
     pub head_gain: f32,
     pub body_follow: f32,
     pub mouth_gain: f32,
+    /// quanto a sua boca precisa abrir para a do boneco começar a abrir
+    pub mouth_gate: f32,
     pub mouth_move: f32,
     #[serde(rename = "invertMouthX")]
     pub invert_mouth_x: bool,
@@ -49,8 +53,8 @@ pub struct Opts {
 impl Default for Opts {
     fn default() -> Self {
         Opts {
-            mirror: true, head_bones: true, link_eyes: false, eye_level: "equilibrado".into(), eye_gain: 0.9, eye_dead: 0.28, eye_smooth: 0.65, head_comp: 1.0, eye_lock: false,
-            invert_eye_x: true, invert_eye_y: false, swap_eyes: false, auto_blink: true, show_cam: false, head_gain: 1.0, body_follow: 0.3, mouth_gain: 1.0, mouth_move: 1.0,
+            mirror: true, head_bones: true, link_eyes: false, eye_level: "equilibrado".into(), eye_gain: 0.9, eye_dead: 0.28, eye_smooth: 0.65, head_comp: 1.0, eye_lock: false, eye_focus: 0.7,
+            invert_eye_x: true, invert_eye_y: false, swap_eyes: false, auto_blink: true, show_cam: false, head_gain: 1.0, body_follow: 0.3, mouth_gain: 1.0, mouth_gate: 0.12, mouth_move: 1.0,
             invert_mouth_x: false, blink_gain: 1.0, smooth: 0.45, mic: false, mic_gain: 1.0, mic_gate: 0.012, cam_res: "padrao".into(), cam_fps: "30".into(), player_name: String::new(),
             spout: true, spout_size: "1080x1080".into(), bg: "#14131c".into(), bg_color: "#3366ff".into(), on_top: false, camera: String::new(),
         }

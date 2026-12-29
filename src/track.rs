@@ -38,6 +38,8 @@ fn centre(v: f32, dead: f32, gain: f32) -> f32 {
 pub struct Mapper {
     pub face: Option<(Face, Instant)>,
     last: [Option<[f32; 2]>; 2],
+    mouth_open: bool,
+    pucker: bool,
     pub samples: Option<(Vec<Face>, Instant)>,
 }
 
@@ -100,12 +102,19 @@ impl Mapper {
         out.insert("pitch", -(r.pitch - n.pitch) * o.head_gain);
         out.insert("roll", (r.roll - n.roll) * o.head_gain * side);
         let lips = s("jawOpen") - s("mouthClose") * 0.6 + (s("mouthLowerDownLeft") + s("mouthLowerDownRight")) * 0.18;
-        out.insert("mouth_open", g(((lips - 0.025).max(0.0) * o.mouth_gain * 1.9).powf(0.75), 1.0));
+        // abre num ponto e só fecha bem abaixo dele: lábios quase fechados não ficam piscando a boca
+        let gate = o.mouth_gate.max(0.01);
+        self.mouth_open = lips > if self.mouth_open { gate * 0.6 } else { gate };
+        let open = if self.mouth_open { g(((lips - gate * 0.5).max(0.0) * o.mouth_gain * 1.9).powf(0.75), 1.0) } else { 0.0 };
+        out.insert("mouth_open", open);
         let shift = s("mouthRight") - s("mouthLeft");
         out.insert("mouth_x", shift.signum() * g((shift.abs() - 0.04).max(0.0), 4.0) * side * if o.invert_mouth_x { -1.0 } else { 1.0 });
         out.insert("smile", g((s("mouthSmileLeft") + s("mouthSmileRight")) / 2.0, 1.4));
         out.insert("frown", g((s("mouthFrownLeft") + s("mouthFrownRight")) / 2.0, 2.5));
-        out.insert("mouth_o", g(s("mouthPucker"), 1.3));
+        // o "O" também faz a boca aparecer: só quando o bico é claro
+        let pucker = s("mouthPucker");
+        self.pucker = pucker > if self.pucker { 0.3 } else { 0.45 };
+        out.insert("mouth_o", if self.pucker { g(pucker, 1.3) } else { 0.0 });
         out.insert("cheek_puff", g(s("cheekPuff"), 1.6));
         out.insert("tongue", g(s("tongueOut"), 2.0));
         let (mut bl, mut br) = (r.get("eyeBlinkLeft"), r.get("eyeBlinkRight"));
@@ -124,9 +133,13 @@ impl Mapper {
         let comp = turn * 0.03 * o.head_comp;
         // de cabeça muito virada o rastreio do olho não é confiável: volta para o centro
         let trust = if o.eye_lock { 0.0 } else { ((40.0 - turn.abs()) / 15.0).clamp(0.0, 1.0) };
-        let (dead, gain) = (o.eye_dead, o.eye_gain * trust);
+        let focus = o.eye_focus.clamp(0.0, 1.0);
+        // olhando para a tela o seu olho passeia bastante: com foco, a zona parada cresce (mais ainda de cabeça virada)
+        let dead = (o.eye_dead + (0.65 - o.eye_dead).max(0.0) * focus + (turn.abs() / 100.0).min(0.15) * focus).min(0.85);
+        // e a íris anda menos, para o olhar de lado não ficar estranho
+        let (gain, reach) = (o.eye_gain * trust, 1.0 - 0.45 * focus);
         // [piscada, x, y]
-        let look = |g: [f32; 2], blink: f32| [blink, centre(g[0] - n.gx - comp, dead, gain) * side, centre(g[1] - n.gy, dead, gain)];
+        let look = |g: [f32; 2], blink: f32| [blink, centre(g[0] - n.gx - comp, dead, gain) * reach * side, centre(g[1] - n.gy, dead, gain) * reach];
         let mut l = look(gl, lid(bl));
         let mut rr = look(gr, lid(br));
         // de olho fechado o rastreador "inventa" a direção: segura a última
@@ -144,6 +157,13 @@ impl Mapper {
             let m = [l[0].max(rr[0]), (l[1] + rr[1]) / 2.0, (l[2] + rr[2]) / 2.0];
             l = m;
             rr = m;
+        } else if focus > 0.0 {
+            // os dois olham para o mesmo lado (sem vesguice), mas cada um pisca sozinho
+            for i in 1..3 {
+                let m = (l[i] + rr[i]) / 2.0;
+                l[i] = m;
+                rr[i] = m;
+            }
         }
         out.insert("blink", (l[0] + rr[0]) / 2.0);
         // espelho: seu olho esquerdo é o do lado esquerdo da tela, ou seja, o olho DIREITO do personagem
@@ -193,5 +213,48 @@ impl Smoother {
         self.v.insert("head_yaw", (-y / 45.0).clamp(-1.0, 1.0));
         self.v.insert("head_pitch", (-p / 45.0).clamp(-1.0, 1.0));
         self.v.insert("head_roll", (r / 35.0).clamp(-1.0, 1.0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn look(amount: f32, focus: f32) -> f32 {
+        let mut shapes = [0.0; 52];
+        for n in ["eyeLookInLeft", "eyeLookOutRight"] {
+            shapes[SHAPES.iter().position(|&s| s == n).unwrap()] = amount;
+        }
+        let mut m = Mapper::default();
+        m.push(Face { shapes, yaw: 0.0, pitch: 0.0, roll: 0.0 });
+        let o = Opts { eye_focus: focus, ..Opts::default() };
+        m.params(&o, &Neutral::default()).0["eye_x"].abs()
+    }
+
+    #[test]
+    fn labios_quase_fechados_nao_abrem_a_boca() {
+        let mut m = Mapper::default();
+        let mut jaw = |v: f32| {
+            let mut shapes = [0.0; 52];
+            shapes[SHAPES.iter().position(|&s| s == "jawOpen").unwrap()] = v;
+            m.push(Face { shapes, yaw: 0.0, pitch: 0.0, roll: 0.0 });
+            m.params(&Opts::default(), &Neutral::default()).0["mouth_open"]
+        };
+        assert_eq!(jaw(0.09), 0.0);
+        assert!(jaw(0.2) > 0.07);
+        assert!(jaw(0.09) > 0.0, "já aberta, só fecha abaixo do ponto de fechar");
+        assert_eq!(jaw(0.05), 0.0);
+    }
+
+    #[test]
+    fn olhando_para_a_tela_o_olho_fica_na_frente() {
+        assert_eq!(look(0.22, 0.7), 0.0);
+        assert!(look(0.22, 0.0) > 0.0);
+    }
+
+    #[test]
+    fn olhar_de_lado_de_proposito_ainda_mexe_mas_com_limite() {
+        let v = look(0.5, 0.7);
+        assert!(v > 0.5 && v <= 0.69, "{v}");
     }
 }
