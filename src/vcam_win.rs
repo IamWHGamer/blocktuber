@@ -90,9 +90,19 @@ impl Drop for Sender {
     }
 }
 
+/// O CLSID é o mesmo de qualquer cópia do Unity Capture, e outros programas também o registram
+/// (ou deixam o registro para trás). Só conta como instalada se apontar para o nosso arquivo.
 pub fn installed() -> bool {
-    let mut len = 0u32;
-    unsafe { RegGetValueA(HKEY_CLASSES_ROOT, s!("CLSID\\{5C2CD55C-92AD-4999-8666-912BD3E70010}\\InprocServer32"), None, RRF_RT_REG_SZ, None, None, Some(&mut len)).is_ok() }
+    let mut buffer = [0u8; 1024];
+    let mut len = buffer.len() as u32;
+    let found = unsafe {
+        RegGetValueA(HKEY_CLASSES_ROOT, s!("CLSID\\{5C2CD55C-92AD-4999-8666-912BD3E70010}\\InprocServer32"), None, RRF_RT_REG_SZ, None, Some(buffer.as_mut_ptr().cast()), Some(&mut len)).is_ok()
+    };
+    if !found {
+        return false;
+    }
+    let path = String::from_utf8_lossy(&buffer[..(len as usize).saturating_sub(1)]).to_lowercase();
+    path.starts_with(&target().to_lowercase()) && std::path::Path::new(&path).exists()
 }
 
 const DLLS: [(&str, &[u8]); 2] = [

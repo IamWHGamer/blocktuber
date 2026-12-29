@@ -121,3 +121,16 @@ fn envia_para_a_camera() {
     }
     println!("status: {}", cam.status.lock().unwrap());
 }
+
+#[cfg(all(test, windows))]
+mod install_test {
+    /// Instala de verdade (pede administrador). Rode à mão.
+    #[test]
+    #[ignore]
+    fn instala_a_camera() {
+        assert!(!super::installed(), "já estava instalada");
+        super::install().unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(15));
+        assert!(super::installed());
+    }
+}
