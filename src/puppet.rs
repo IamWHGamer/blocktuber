@@ -126,12 +126,14 @@ impl Puppet {
         self.on.remove(&t.id);
         self.drop_transition(&t.id);
         let out = self.cat.outs.get(&key_of(t)).or_else(|| self.cat.outs.get(&t.label)).cloned();
-        // trocando de opção no mesmo grupo: a antiga fica até a nova "entrar"
-        if replaced && !instant {
+        // trocando de opção no mesmo grupo: quem tem saída (`out_`) sai já, junto com a entrada da
+        // nova (como no CPM); quem não tem fica até a nova "entrar", para não sobrar um buraco
+        if replaced && !instant && out.is_none() {
             self.pending_removal.push(t.id.clone());
         } else {
+            let showing = self.applied.contains(&t.id);
             self.applied.retain(|x| *x != t.id);
-            if let Some(anim) = out.filter(|_| !instant) {
+            if let Some(anim) = out.filter(|_| !instant && showing) {
                 self.transitions.push(Transition { anim, start: now, toggle: t.id.clone(), at: 0.0, apply: false });
             }
         }
@@ -336,4 +338,37 @@ pub fn motion(p: &Params, o: &MotionOptions, model: &Model, rig: &[Option<usize>
         }
     }
     m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn puppet(with_out: bool) -> Puppet {
+        let t = |l: &str| Toggle { id: l.into(), group: "R".into(), label: l.into() };
+        let mut cat = Catalog { toggles: vec![t("A"), t("B")], ..Catalog::default() };
+        cat.ins.insert("R/B".into(), ("in_b".into(), Some(1.0)));
+        if with_out {
+            cat.outs.insert("R/A".into(), "out_a".into());
+        }
+        Puppet { cat, on: HashSet::new(), applied: vec![], transitions: vec![], shots: vec![], since: HashMap::new(), pending_removal: vec![] }
+    }
+
+    #[test]
+    fn saida_e_entrada_juntas() {
+        let mut p = puppet(true);
+        p.set("A", true, 0.0, true);
+        p.set("B", true, 1.0, false);
+        let running: Vec<(&str, f64)> = p.transitions.iter().map(|x| (x.anim.as_str(), x.start)).collect();
+        assert_eq!(running, vec![("out_a", 1.0), ("in_b", 1.0)]);
+        assert!(p.applied.is_empty());
+    }
+
+    #[test]
+    fn sem_saida_a_antiga_espera() {
+        let mut p = puppet(false);
+        p.set("A", true, 0.0, true);
+        p.set("B", true, 1.0, false);
+        assert_eq!(p.applied, vec!["A".to_string()]);
+    }
 }

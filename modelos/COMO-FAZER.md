@@ -59,7 +59,7 @@ A íris não pode sair do branco: mova só a folga que existe. Se ela ocupa a al
 
 ### Animação de entrada (opcional)
 `in_Grupo/Nome@0.5` toca quando o toggle liga. O número é o momento da troca (0 a 1): `0.5` = na metade, a roupa antiga some e a nova aparece. Sem grupo: `in_Nome@0.5`.
-`out_Grupo/Nome` toca quando desliga.
+`out_Grupo/Nome` toca quando desliga. Numa troca dentro do mesmo grupo, a `out_` da antiga e a `in_` da nova tocam ao mesmo tempo, como no CPM.
 
 ## Botões (tocam uma vez)
 `button_Nome`: acenar, pular, reverência...
