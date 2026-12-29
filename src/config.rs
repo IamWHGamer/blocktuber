@@ -44,6 +44,10 @@ pub struct Opts {
     pub player_name: String,
     pub spout: bool,
     pub spout_size: String,
+    /// enviar para a câmera virtual "BlockTuber"
+    pub vcam: bool,
+    /// quantas pessoas cabem na sala que você cria (contando você)
+    pub room_max: f32,
     pub bg: String,
     pub bg_color: String,
     pub on_top: bool,
@@ -56,7 +60,7 @@ impl Default for Opts {
             mirror: true, head_bones: true, link_eyes: false, eye_level: "equilibrado".into(), eye_gain: 0.9, eye_dead: 0.28, eye_smooth: 0.65, head_comp: 1.0, eye_lock: false, eye_focus: 0.7,
             invert_eye_x: true, invert_eye_y: false, swap_eyes: false, auto_blink: true, show_cam: false, head_gain: 1.0, body_follow: 0.3, mouth_gain: 1.0, mouth_gate: 0.12, mouth_move: 1.0,
             invert_mouth_x: false, blink_gain: 1.0, smooth: 0.45, mic: false, mic_gain: 1.0, mic_gate: 0.012, cam_res: "padrao".into(), cam_fps: "30".into(), player_name: String::new(),
-            spout: true, spout_size: "1080x1080".into(), bg: "#14131c".into(), bg_color: "#3366ff".into(), on_top: false, camera: String::new(),
+            spout: true, spout_size: "1080x1080".into(), vcam: false, room_max: 8.0, bg: "#14131c".into(), bg_color: "#3366ff".into(), on_top: false, camera: String::new(),
         }
     }
 }
@@ -108,6 +112,7 @@ pub struct Config {
     pub opts: Opts,
     pub models: BTreeMap<String, ModelCfg>,
     pub neutral: Option<crate::track::Neutral>,
+    pub scene: crate::scene::Scene,
     pub last: String,
     #[serde(flatten)]
     pub rest: BTreeMap<String, Value>,
@@ -160,6 +165,7 @@ pub fn load() -> Config {
     serde_json::from_value(v.clone()).unwrap_or_else(|_| {
         let mut c = Config::default();
         c.opts = serde_json::from_value(v["opts"].clone()).unwrap_or_default();
+        c.scene = serde_json::from_value(v["scene"].clone()).unwrap_or_default();
         c
     })
 }
@@ -235,4 +241,19 @@ pub fn read_model(path: &Path) -> Result<String, String> {
         }
     }
     Ok(if changed { json.to_string() } else { text })
+}
+
+/// Onde ficam as imagens usadas na cena.
+pub fn scene_dir() -> PathBuf {
+    dir().0.join("cena")
+}
+
+/// Tamanho do quadro enviado ao Spout e à câmera (e o formato da cena em camadas).
+pub fn output_size(opts: &Opts) -> (u32, u32) {
+    let (w, h) = opts.spout_size.split_once('x').unwrap_or(("1080", "1080"));
+    (w.parse().unwrap_or(1080u32).clamp(64, 3840), h.parse().unwrap_or(1080u32).clamp(64, 2160))
+}
+
+pub fn is_image(path: &Path) -> bool {
+    path.extension().is_some_and(|x| ["png", "jpg", "jpeg", "webp", "gif", "bmp"].iter().any(|e| x.eq_ignore_ascii_case(e)))
 }

@@ -2,8 +2,9 @@
 use crate::camera::{self, Picture};
 use crate::config;
 use crate::engine::Link;
+use crate::invite::Invite;
 use crate::puppet::{resolve_rig, SLOTS};
-use crate::room::{Command, Room, RULES};
+use crate::room::{Command, Room, MAX_PEOPLE, RULES};
 use crate::state::{Shared, State};
 use eframe::egui::{self, Align, Color32, CornerRadius, FontId, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2};
 use eframe::egui_wgpu::RenderState;
@@ -11,6 +12,9 @@ use global_hotkey::{hotkey::HotKey, GlobalHotKeyManager};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+
+#[path = "ui_scene.rs"]
+mod scene_ui;
 
 const BG: Color32 = Color32::from_rgb(20, 19, 28);
 const PANEL: Color32 = Color32::from_rgb(23, 21, 31);
@@ -59,6 +63,13 @@ pub struct App {
     room_password: String,
     drag: Option<(String, bool)>,
     applied_top: bool,
+    /// camada escolhida e o que o mouse está puxando
+    selected: Option<u64>,
+    grab: Option<scene_ui::Grab>,
+    vcam_checked: Option<(Instant, bool)>,
+    /// convite recebido por link, esperando você clicar em Entrar
+    invite: Option<Invite>,
+    pasted: String,
 }
 
 pub fn theme(ctx: &egui::Context) {
@@ -211,7 +222,7 @@ impl App {
             }
         }
         list_cameras(&shared);
-        App { shared, link, render, preview: None, camera_tex: None, hotkeys, registered: vec![], keymap, tab: Tab::Actions, clean: false, editing: false, capturing: None, models: config::list_models(), room_name, room_password: String::new(), drag: None, applied_top: false }
+        App { shared, link, render, preview: None, camera_tex: None, hotkeys, registered: vec![], keymap, tab: Tab::Actions, clean: false, editing: false, capturing: None, models: config::list_models(), room_name, room_password: String::new(), drag: None, applied_top: false, selected: None, grab: None, vcam_checked: None, invite: None, pasted: String::new() }
     }
 
     fn register_hotkeys(&mut self, st: &mut State) {
@@ -283,11 +294,22 @@ impl App {
                 let id = r.register_native_texture(&self.render.device, &view, eframe::wgpu::FilterMode::Linear);
                 self.preview = Some((generation, id));
             }
-            ui.painter().image(self.preview.unwrap().1, rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            let shown = if st.cfg.scene.on { scene_ui::canvas_rect(rect, config::output_size(&st.cfg.opts)) } else { rect };
+            ui.painter().image(self.preview.unwrap().1, shown, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
         }
 
         let response = ui.interact(rect, ui.id().with("palco"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::Grab);
-        self.pointer(ui, st, rect, &response);
+        if st.cfg.scene.on {
+            let at = scene_ui::canvas_rect(rect, config::output_size(&st.cfg.opts));
+            if self.tab == Tab::Scene && !self.clean {
+                self.scene_pointer(ui, st, at, &response);
+                self.scene_overlay(ui, st, at);
+            } else {
+                self.pointer(ui, st, at, &response);
+            }
+        } else {
+            self.pointer(ui, st, rect, &response);
+        }
 
         if st.cfg.opts.show_cam {
             if let Some(p) = st.picture.clone() {
@@ -836,6 +858,8 @@ impl App {
 
     fn tab_scene(&mut self, ui: &mut Ui, st: &mut State) {
         let pct = |v: f32| format!("{:.0}%", v * 100.0);
+        self.scene_card(ui, st);
+        self.camera_card(ui, st);
         let mut dirty = false;
         card(ui, |ui| {
             title(ui, "Enquadramento");
@@ -875,7 +899,7 @@ impl App {
             }
             let o = &mut st.cfg.opts;
             dirty |= toggle(ui, "Enviar por Spout2", &mut o.spout);
-            dirty |= combo(ui, "spout", &mut o.spout_size, &[("1080x1080", "1080 × 1080"), ("720x720", "720 × 720"), ("1920x1080", "1920 × 1080")]);
+            dirty |= combo(ui, "spout", &mut o.spout_size, &[("1080x1080", "1080 × 1080"), ("720x720", "720 × 720"), ("1280x720", "1280 × 720"), ("1920x1080", "1920 × 1080")]);
             hint(ui, "No OBS (com o plugin obs-spout2): Fontes → + → Spout2 Capture → remetente BlockTuber → em “Composite mode” escolha Premultiplied Alpha.");
             ok(ui, &st.spout_status);
         });
@@ -897,6 +921,19 @@ impl App {
         if !st.room.active() {
             let mut start = None;
             card(ui, |ui| {
+                title(ui, "Entrar com um link");
+                field(ui, "Cole o convite", &mut self.pasted, "https://…", 600);
+                if button(ui, "Abrir convite", ui.available_width(), FIELD).clicked() {
+                    match Invite::parse(&self.pasted) {
+                        Some(i) => {
+                            self.invite = Some(i);
+                            self.pasted.clear();
+                        }
+                        None => st.say("Esse link não é um convite do BlockTuber.", 4.0),
+                    }
+                }
+            });
+            card(ui, |ui| {
                 title(ui, "Usar junto com amigos");
                 let mut name = st.cfg.opts.player_name.clone();
                 field(ui, "Seu nome", &mut name, "Como os outros vão ver você", 24);
@@ -906,6 +943,10 @@ impl App {
                 }
                 field(ui, "Nome da sala (só para entrar; ao criar, o app gera)", &mut self.room_name, "Ex.: K7MP-X2QA", 9);
                 field(ui, "Senha da sala", &mut self.room_password, "Ao criar, deixe vazio: o app gera uma forte", 40);
+                let o = &mut st.cfg.opts;
+                if slider(ui, "Máximo de pessoas na sala que você criar", &mut o.room_max, 2.0..=MAX_PEOPLE as f32, 1.0, |v| format!("{v:.0}")) {
+                    st.changed();
+                }
                 if st.room.connecting {
                     ok(ui, "Conectando…");
                     if button(ui, "Cancelar", ui.available_width(), FIELD).clicked() {
@@ -944,9 +985,20 @@ impl App {
             field(ui, "Nome da sala", &mut c, "", 9);
             let mut p = st.room.password.clone();
             field(ui, "Senha", &mut p, "", 40);
-            if button(ui, "Copiar convite", ui.available_width(), FIELD).clicked() {
-                ui.ctx().copy_text(format!("Sala no BlockTuber\nNome: {code}\nSenha: {}", st.room.password));
-                st.say("Convite copiado", 2.0);
+            if st.room.host {
+                if button(ui, "Copiar link de convite", ui.available_width(), ACC).clicked() {
+                    let host = st.room.members.get("host").map(|m| m.name.clone()).unwrap_or_default();
+                    let invite = Invite { code: st.room.code.clone(), password: st.room.password.clone(), host };
+                    ui.ctx().copy_text(invite.link());
+                    st.say("Link copiado. Quem tiver o link entra sem senha.", 4.0);
+                }
+                let mut max = st.room.max as f32;
+                let now = st.room.members.len();
+                if slider(ui, &format!("Máximo de pessoas ({now} na sala)"), &mut max, 2.0..=MAX_PEOPLE as f32, 1.0, |v| format!("{v:.0}")) {
+                    st.room.max = max as usize;
+                    st.cfg.opts.room_max = max;
+                    st.changed();
+                }
             }
             ui.label(RichText::new("Quem pode mover").color(DIM).size(12.0));
             ui.add_enabled_ui(st.room.host, |ui| {
@@ -997,6 +1049,43 @@ impl App {
     }
 }
 
+impl App {
+    /// "Sala de Fulano", com o botão Entrar.
+    fn invite_window(&mut self, ctx: &egui::Context) {
+        let Some(invite) = self.invite.clone() else { return };
+        let shared = self.shared.clone();
+        let mut st = shared.lock();
+        let (mut join, mut close) = (false, false);
+        egui::Window::new("Convite").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
+            ui.set_width(300.0);
+            let who = if invite.host.is_empty() { "um amigo" } else { &invite.host };
+            ui.label(RichText::new(format!("Sala de {who}")).size(19.0).strong());
+            hint(ui, &format!("{}-{}", &invite.code[..4], &invite.code[4..]));
+            if st.room.active() {
+                hint(ui, "Você vai sair da sala em que está.");
+            }
+            field(ui, "Seu nome", &mut st.cfg.opts.player_name, "Como os outros vão ver você", 24);
+            let (a, b) = pair(ui, ("Entrar", ACC), ("Agora não", FIELD));
+            (join, close) = (a, b);
+        });
+        if join && st.current.is_none() {
+            st.say("Abra um modelo antes.", 4.0);
+            join = false;
+        }
+        if join {
+            st.changed();
+            st.say("Entrando na sala…", 30.0);
+            let name = st.cfg.opts.player_name.clone();
+            drop(st);
+            Room::start(&self.shared, Some(invite.code), name, invite.password);
+            self.tab = Tab::Room;
+        }
+        if join || close {
+            self.invite = None;
+        }
+    }
+}
+
 /// Em outra thread: procurar câmeras mexe com o sistema e não pode travar a janela.
 fn list_cameras(shared: &Shared) {
     let s = shared.clone();
@@ -1014,11 +1103,23 @@ impl eframe::App for App {
         if self.capturing.is_none() && !typing && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab)) {
             self.clean = !self.clean;
         }
+        // o link pode chegar a qualquer momento, de outra cópia do app
+        ctx.request_repaint_after(std::time::Duration::from_millis(700));
+        if let Some(i) = crate::invite::take_pending() {
+            self.invite = Some(i);
+        }
         let (mut dialog, on_top, pending);
         {
             let mut st = shared.lock();
-            if let Some(p) = dropped.filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("bbmodel"))) {
-                st.load_file(&p);
+            if let Some(p) = dropped {
+                if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("bbmodel")) {
+                    st.load_file(&p);
+                } else if config::is_image(&p) {
+                    if let Some(id) = st.add_image(&p) {
+                        self.selected = Some(id);
+                        self.tab = Tab::Scene;
+                    }
+                }
             }
             if !self.clean {
                 egui::SidePanel::right("painel").exact_width(356.0).resizable(false).frame(egui::Frame::new().fill(PANEL)).show(ctx, |ui| {
@@ -1037,6 +1138,7 @@ impl eframe::App for App {
             on_top = st.cfg.opts.on_top;
             pending = st.pending_room.take();
         }
+        self.invite_window(ctx);
         if let Some((code, name, password)) = pending {
             Room::start(&self.shared, code, name, password);
         }
@@ -1049,6 +1151,16 @@ impl eframe::App for App {
                 if let Some(p) = rfd::FileDialog::new().add_filter("Modelo do Blockbench", &["bbmodel"]).pick_file() {
                     self.shared.lock().load_file(&p);
                     self.models = config::list_models();
+                }
+            }
+            Some("imagem") => {
+                if let Some(files) = rfd::FileDialog::new().add_filter("Imagem", &["png", "jpg", "jpeg", "webp", "gif", "bmp"]).pick_files() {
+                    let mut st = self.shared.lock();
+                    for p in files {
+                        if let Some(id) = st.add_image(&p) {
+                            self.selected = Some(id);
+                        }
+                    }
                 }
             }
             Some("pasta") => {

@@ -33,6 +33,7 @@ pub struct State {
     pub track_fps: f32,
     pub render_fps: f32,
     pub spout_status: String,
+    pub vcam_status: String,
     pub cameras: Vec<String>,
     /// atalhos precisam ser registrados de novo
     pub hotkeys_dirty: bool,
@@ -71,6 +72,7 @@ impl State {
             track_fps: 0.0,
             render_fps: 0.0,
             spout_status: String::new(),
+            vcam_status: String::new(),
             cameras: vec![],
             hotkeys_dirty: false,
             room: Room::default(),
@@ -165,6 +167,49 @@ impl State {
         self.changed();
         if self.rig[0].is_none() {
             self.say("Não achei um osso de cabeça: o modelo inteiro vai acompanhar você. Dá para escolher em Rastreio → Ossos do modelo.", 9.0);
+        }
+    }
+
+    /// Copia a imagem para a pasta da cena e cria a camada.
+    pub fn add_image(&mut self, path: &Path) -> Option<u64> {
+        let (iw, ih) = match image::image_dimensions(path) {
+            Ok(s) => s,
+            Err(e) => {
+                self.say(&format!("Não consegui abrir a imagem: {e}"), 6.0);
+                return None;
+            }
+        };
+        let folder = config::scene_dir();
+        let name = path.file_stem().map_or_else(|| "imagem".into(), |n| n.to_string_lossy().into_owned());
+        let ext = path.extension().map_or_else(|| "png".into(), |e| e.to_string_lossy().to_lowercase());
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let file = format!("{stamp}.{ext}");
+        if let Err(e) = std::fs::create_dir_all(&folder).and_then(|_| std::fs::copy(path, folder.join(&file))) {
+            self.say(&format!("Não consegui copiar a imagem: {e}"), 6.0);
+            return None;
+        }
+        if !self.cfg.scene.on {
+            self.scene_on(true);
+        }
+        let (cw, ch) = config::output_size(&self.cfg.opts);
+        let id = self.cfg.scene.add_image(name, file, iw, ih, cw as f32, ch as f32);
+        self.changed();
+        Some(id)
+    }
+
+    pub fn scene_on(&mut self, on: bool) {
+        self.cfg.scene.on = on;
+        if on {
+            self.cfg.scene.normalize();
+            self.widescreen();
+        }
+        self.changed();
+    }
+
+    /// O padrão quadrado não serve para cena nem para câmera: passa para 16:9.
+    pub fn widescreen(&mut self) {
+        if self.cfg.opts.spout_size == "1080x1080" {
+            self.cfg.opts.spout_size = "1280x720".into();
         }
     }
 

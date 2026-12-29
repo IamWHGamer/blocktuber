@@ -2,18 +2,22 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod camera;
+mod compose;
 mod config;
 mod engine;
 mod face;
+mod invite;
 mod mic;
 mod model;
 mod puppet;
 mod render;
 mod room;
+mod scene;
 mod spout;
 mod state;
 mod track;
 mod ui;
+mod vcam;
 
 use eframe::egui;
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
@@ -47,9 +51,16 @@ fn already_open() -> bool {
 
 fn main() -> eframe::Result {
     if already_open() {
+        if let Some(link) = invite::from_args() {
+            invite::leave_for_running_app(&link);
+        }
         return Ok(());
     }
     config::seed_models();
+    invite::register_scheme();
+    if let Some(link) = invite::from_args() {
+        invite::leave_for_running_app(&link);
+    }
     let icon = image::load_from_memory(include_bytes!("../assets/icon.png")).ok().map(|i| {
         let i = i.to_rgba8();
         egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }

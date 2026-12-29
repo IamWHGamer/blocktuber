@@ -20,7 +20,7 @@ pub const BROKERS: [(&str, u16); 3] = [("wss://broker.hivemq.com:8884/mqtt", 888
 const CHUNK: usize = 90_000;
 const MAX_MESSAGE: usize = 45_000_000;
 const MAX_MODEL: usize = 40_000_000;
-const MAX_PEOPLE: usize = 8;
+pub const MAX_PEOPLE: usize = 16;
 const SILENCE: Duration = Duration::from_secs(20);
 pub const RULES: [(&str, &str); 3] = [("own", "Cada um mexe no seu"), ("all", "Todos mexem em todos"), ("host", "Só o host organiza")];
 
@@ -78,6 +78,8 @@ pub struct Room {
     pub code: String,
     pub password: String,
     pub rule: String,
+    /// limite de pessoas (só o host usa)
+    pub max: usize,
     pub members: HashMap<String, Member>,
     /// de trás para a frente
     pub order: Vec<String>,
@@ -507,8 +509,8 @@ impl Net {
         {
             let mut st = self.shared.lock();
             let tx = st.room.tx.clone();
-            st.room = Room { me: "host".into(), host: true, code, password: password.clone(), rule: "own".into(), tx, ..Room::default() };
-            st.say("Sala criada: mande o nome e a senha para os amigos.", 5.0);
+            st.room = Room { me: "host".into(), host: true, code, password: password.clone(), rule: "own".into(), max: (st.cfg.opts.room_max as usize).clamp(2, MAX_PEOPLE), tx, ..Room::default() };
+            st.say("Sala criada: mande o link de convite para os amigos.", 5.0);
         }
         self.add_member("host", name);
         if let Some(text) = model {
@@ -582,7 +584,7 @@ impl Net {
         let Some(ch) = channel_of(&head["ch"]) else { return };
         match head["t"].as_str() {
             Some("open") => {
-                if !self.links.contains_key(&from) && self.links.len() >= 16 {
+                if !self.links.contains_key(&from) && self.links.len() >= MAX_PEOPLE * 2 {
                     return;
                 }
                 let link = self.links.entry(from.clone()).or_insert_with(|| Link::new(broker));
@@ -619,7 +621,7 @@ impl Net {
             } else if short(&d["password"], 40).trim() != password {
                 self.wrong.push(Instant::now());
                 Some("senha errada")
-            } else if self.shared.lock().room.members.len() >= MAX_PEOPLE {
+            } else if { let st = self.shared.lock(); st.room.members.len() >= st.room.max } {
                 Some("a sala está cheia")
             } else {
                 None
@@ -724,7 +726,7 @@ impl Net {
             }
         }
         if !connected {
-            return Err(if reached { "sala não encontrada (confira o nome e se o host ainda está nela)" } else { "sem acesso ao servidor de salas" }.into());
+            return Err(if reached { "sala não encontrada: o convite não vale mais ou o nome está errado" } else { "sem acesso ao servidor de salas" }.into());
         }
         self.message("host", 0, &json!({ "t": "hello", "name": name, "password": password }));
         let joined = Instant::now();
@@ -915,6 +917,34 @@ mod tests {
         a.lock().room.leave();
         wait("encerrar", 15, || !b.lock().room.active());
         println!("host saiu -> {:?}", b.lock().msg.as_ref().map(|m| &m.0));
+    }
+
+    /// precisa de um broker MQTT em ws://127.0.0.1:9001
+    #[test]
+    #[ignore]
+    fn convite_limite_e_validade() {
+        use crate::invite::Invite;
+        let file = std::env::var("MODELO_A").unwrap();
+        let (a, b, c) = (person(&file), person(&file), person(&file));
+        a.lock().cfg.opts.room_max = 2.0;
+        Room::start(&a, None, "Ashiko".into(), String::new());
+        wait("criar", 20, || a.lock().room.active());
+        let link = {
+            let st = a.lock();
+            Invite { code: st.room.code.clone(), password: st.room.password.clone(), host: "Ashiko".into() }.link()
+        };
+        let i = Invite::parse(&link).unwrap();
+        Room::start(&b, Some(i.code.clone()), "Um".into(), i.password.clone());
+        wait("entrar pelo link", 30, || b.lock().room.active());
+        Room::start(&c, Some(i.code.clone()), "Dois".into(), i.password.clone());
+        wait("sala cheia", 30, || !c.lock().room.connecting && !c.lock().room.active());
+        assert!(c.lock().msg.as_ref().unwrap().0.contains("cheia"));
+        a.lock().room.leave();
+        wait("encerrar", 15, || !b.lock().room.active());
+        Room::start(&c, Some(i.code), "Dois".into(), i.password);
+        wait("link vencido", 60, || !c.lock().room.connecting && !c.lock().room.active());
+        println!("depois de fechar -> {:?}", c.lock().msg.as_ref().map(|m| &m.0));
+        assert!(c.lock().msg.as_ref().unwrap().0.contains("não vale mais"));
     }
 
     /// host Rust para um convidado do app 1.3: escreve código em $SAIDA e mostra o que chegou

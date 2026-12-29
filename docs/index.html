@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Convite do BlockTuber</title>
+<style>
+  body { margin:0; min-height:100vh; display:grid; place-items:center; background:#14131c; color:#efecfa; font:16px/1.5 "Segoe UI",system-ui,sans-serif; }
+  main { width:min(360px,90vw); padding:28px; border-radius:18px; background:#211e2e; text-align:center; }
+  h1 { margin:0 0 4px; font-size:22px; overflow-wrap:anywhere; }
+  p { color:#9c96b8; margin:8px 0; font-size:14px; }
+  a.entrar { display:block; margin:20px 0 12px; padding:13px; border-radius:12px; background:#8b6cff; color:#fff; font-weight:600; text-decoration:none; }
+  a { color:#4fe0d0; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="titulo">Convite inválido</h1>
+  <p id="codigo">Peça um link novo para quem criou a sala.</p>
+  <a class="entrar" id="entrar" hidden>Entrar</a>
+  <p>Não abriu nada? Abra o BlockTuber uma vez e clique de novo. Ainda não tem o app? <a href="https://github.com/IamWHGamer/blocktuber/releases">Baixar</a>.</p>
+  <p>O convite para de funcionar quando a sala é fechada.</p>
+</main>
+<script>
+  // o que vem depois do # fica só no seu navegador: não é enviado a nenhum servidor
+  function mostrar() {
+    const dados = location.hash.slice(1);
+    const m = /^([A-Za-z0-9]{8})\.[A-Za-z0-9_-]{1,220}\.([A-Za-z0-9_-]{0,140})$/.exec(dados);
+    if (!m) return;
+    let host = "";
+    try {
+      const bin = atob(m[2].replace(/-/g, "+").replace(/_/g, "/"));
+      host = new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0))).slice(0, 24);
+    } catch (e) { return; }
+    const codigo = m[1].toUpperCase();
+    document.getElementById("titulo").textContent = "Sala de " + (host || "um amigo");
+    document.getElementById("codigo").textContent = codigo.slice(0, 4) + "-" + codigo.slice(4);
+    const a = document.getElementById("entrar");
+    a.href = "blocktuber://sala/" + dados;
+    a.hidden = false;
+  }
+  addEventListener("hashchange", () => location.reload());
+  mostrar();
+</script>
+</body>
+</html>
